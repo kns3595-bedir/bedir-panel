@@ -50,7 +50,12 @@ const cityOf = (yakin) => String(yakin || '').replace(/\s*\(.*$/, '');
 function decodePoly(str) { let i = 0, lat = 0, lng = 0; const out = []; while (i < str.length) { let b, sh = 0, r = 0; do { b = str.charCodeAt(i++) - 63; r |= (b & 31) << sh; sh += 5; } while (b >= 32); lat += (r & 1) ? ~(r >> 1) : (r >> 1); sh = 0; r = 0; do { b = str.charCodeAt(i++) - 63; r |= (b & 31) << sh; sh += 5; } while (b >= 32); lng += (r & 1) ? ~(r >> 1) : (r >> 1); out.push([lat / 1e5, lng / 1e5]); } return out; }
 /* ---------- fiyat (sadece bu ekranda, kaydedilmez) ---------- */
 const PRICES = {};
-function priceStr(id, lang) { const p = PRICES[id]; if (!p || !p.v) return ''; if (!p.c) p.c = (itemOf(id) || {}).para || 'EUR'; const n = Number(String(p.v).replace(/[^\d]/g, '')); if (!n) return '';
+/* "4.500", "4,500", "4500,50", "4.500,00", "4,500.00" → sayı. Sondaki 1-2 hane kuruştur; diğer ayraçlar binliktir. */
+function parsePrice(v) {
+  const s = String(v == null ? '' : v).replace(/[^\d.,]/g, '').replace(/[.,]+$/, ''); const m = /^(.*)[.,](\d{1,2})$/.exec(s);
+  return m ? Number((m[1].replace(/\D/g, '') || '0') + '.' + m[2]) : Number(s.replace(/\D/g, ''));
+}
+function priceStr(id, lang) { const p = PRICES[id]; if (!p || !p.v) return ''; if (!p.c) p.c = (itemOf(id) || {}).para || 'EUR'; const n = parsePrice(p.v); if (!n) return '';
   return (lang === 'tr' ? n.toLocaleString('tr-TR', {minimumFractionDigits: 2, maximumFractionDigits: 2}) : n.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})) + ' ' + p.c; }
 function curOf(it) { return (PRICES[it.id] || {}).c || it.para || 'EUR'; }
 function quoteText(it) { const ps = priceStr(it.id, it.dil); return String(it.teklif_metni || '').replace(/\[FİYAT\]/g, ps || '[FİYAT]'); }
@@ -58,7 +63,7 @@ function quoteHtml(it) { const ps = priceStr(it.id, it.dil); return String(it.te
 function composeUrl(it) { const p = new URLSearchParams({view: 'cm', fs: '1', to: it.email || '', cc: it.cc_oneri || '', su: it.konu || ''}); return 'https://mail.google.com/mail/?' + p.toString(); }
 function previewHtml(it) { return it.teklif_html ? quoteHtml(it) : esc(quoteText(it)).replace('[FİYAT]', '<mark>[FİYAT]</mark>'); }
 function priceBox(it) { const p = PRICES[it.id] || {v: '', c: it.para || 'EUR'};
-  return '<div class="priceRow"><label class="pl">Fiyatın</label><input class="pin" inputmode="numeric" placeholder="ör. 4500" data-pid="' + esc(it.id) + '" value="' + esc(p.v) + '">' +
+  return '<div class="priceRow"><label class="pl">Fiyatın</label><input class="pin" inputmode="decimal" placeholder="ör. 4500" data-pid="' + esc(it.id) + '" value="' + esc(p.v) + '">' +
     '<select class="pcur" data-pid="' + esc(it.id) + '">' + ['EUR', 'USD', 'TL'].map(c => '<option' + (c === p.c ? ' selected' : '') + '>' + c + '</option>').join('') + '</select></div>'; }
 
 /* ---------- iskelet ---------- */
@@ -330,15 +335,15 @@ function bindCommon(el) {
   el.querySelectorAll('.pin').forEach(i => { i.onclick = (e) => e.stopPropagation(); i.oninput = () => { const id = i.dataset.pid; PRICES[id] = Object.assign({c: (itemOf(id) || {}).para || 'EUR'}, PRICES[id], {v: i.value}); refreshPreviews(id); }; });
   el.querySelectorAll('.pcur').forEach(i => { i.onclick = (e) => e.stopPropagation(); i.onchange = () => { const id = i.dataset.pid; PRICES[id] = Object.assign({v: ''}, PRICES[id], {c: i.value}); refreshPreviews(id); }; });
   el.querySelectorAll('[data-sel]').forEach(a => a.onclick = (e) => { if (e.target.closest('a[target], button[data-copy], input, select')) return; e.preventDefault(); const [k, id] = a.dataset.sel.split(':'); select(k, id); });
-  el.querySelectorAll('[data-show]').forEach(a => a.onclick = (e) => { e.preventDefault(); const p = a.closest('.card, .pop').querySelector('pre.qt'); if (!p) return; p.classList.toggle('hidden'); a.textContent = p.classList.contains('hidden') ? 'Teklif metnini gör' : 'Metni gizle'; });
+  el.querySelectorAll('[data-show]').forEach(a => a.onclick = (e) => { e.preventDefault(); const p = a.closest('.card, .pop').querySelector('.qt'); if (!p) return; p.classList.toggle('hidden'); a.textContent = p.classList.contains('hidden') ? 'Teklif metnini gör' : 'Metni gizle'; });
 }
 function render() {
   if (!D) return;
   const m = $('main');
-  if (view === 'bugun') m.innerHTML = renderToday();
+  if (view === 'bugun') m.innerHTML = staleHtml() + renderToday();
   else {
     const hadFocus = document.activeElement && document.activeElement.id === 'dq'; const pos = hadFocus ? $('dq').selectionStart : 0;
-    m.innerHTML = renderDetail();
+    m.innerHTML = staleHtml() + renderDetail();
     m.querySelectorAll('.subs button').forEach(b => b.onclick = () => { sub = b.dataset.s; render(); });
     m.querySelectorAll('th').forEach(th => th.onclick = () => { const k = th.closest('table').dataset.key, i = +th.dataset.i; const s = sortState[k] || {}; sortState[k] = {col: i, dir: s.col === i && s.dir === 'asc' ? 'desc' : 'asc'}; render(); });
     let t; $('dq').oninput = () => { clearTimeout(t); t = setTimeout(render, 250); };
@@ -350,8 +355,12 @@ function renderUpd() {
   const g = parseTR(D.guncelleme);
   let s = 'Güncel: ' + esc((D.guncelleme || '').slice(11, 16)) + ' (' + ago(g) + ')';
   if (OFFLINE) s += ' · çevrimdışı kopya';
-  $('upd').innerHTML = s;
+  $('upd').innerHTML = s; $('upd').classList.toggle('old', isStale());
 }
+/* Veri 24 saatten eskiyse uyar: eski ilana teklif verilmesin, aracın konumu güncel sanılmasın. */
+const STALE_MS = 24 * 36e5;
+const isStale = () => { const g = parseTR(D && D.guncelleme); return !!g && Date.now() - g.getTime() > STALE_MS; };
+const staleHtml = () => isStale() ? '<div class="stale" role="alert"><b>Veri ' + ago(parseTR(D.guncelleme)) + ' güncellendi.</b> Yükler, teklifler ve araç konumları değişmiş olabilir; teklif vermeden önce kontrol et.</div>' : '';
 let sig = '';
 function apply(data) {
   D = data; lastFetch = new Date(); index();
